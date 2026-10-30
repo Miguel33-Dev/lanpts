@@ -24,8 +24,11 @@
     autenticacao: 'Autenticação', seguranca: 'Segurança', administracao: 'Administração',
     cliente: 'Cliente', pet: 'Pet', agendamento: 'Agendamento', pedido: 'Pedido', produto: 'Produto',
     servico: 'Serviço', financeiro: 'Financeiro', seguro: 'Seguro', avaliacao: 'Avaliação', unidade: 'Unidade',
-    estoque: 'Estoque', pagamento: 'Pagamento', painel: 'Painel', sistema: 'Sistema'
+    estoque: 'Estoque', pagamento: 'Pagamento', painel: 'Painel', sistema: 'Sistema',
+    alerta: 'Alerta de segurança'   // Seguranca (30/10): AlertasSeguranca
   };
+  /* Seguranca (30/10): o sino abre eventos.html?categoria=alerta — o filtro ja comeca nela. */
+  let categoriaInicial = new URLSearchParams(location.search).get('categoria') || '';
   const ORIGEM = { cliente: 'Área do cliente', admin: 'Painel', publico: 'Site público', sistema: 'Sistema' };
 
   function quando(iso) {
@@ -35,7 +38,7 @@
 
   function parametros() {
     const p = new URLSearchParams({ limite: String(POR_PAGINA), offset: String(offset) });
-    const campos = { busca: $('fBusca').value.trim(), categoria: $('fCategoria').value, nivel: $('fNivel').value, de: $('fDe').value, ate: $('fAte').value };
+    const campos = { busca: $('fBusca').value.trim(), categoria: $('fCategoria').value || categoriaInicial, nivel: $('fNivel').value, de: $('fDe').value, ate: $('fAte').value };
     Object.entries(campos).forEach(([k, v]) => { if (v) p.set(k, v); });
     return p.toString();
   }
@@ -70,6 +73,12 @@
       $('fCategoria').innerHTML = '<option value="">Todas</option>' +
         (d.categorias || []).filter(Boolean).map(c => `<option value="${esc(c)}">${esc(ROTULO_CATEGORIA[c] || c)}</option>`).join('');
       categoriasCarregadas = true;
+      if (categoriaInicial) {
+        if (![...$('fCategoria').options].some(o => o.value === categoriaInicial))
+          $('fCategoria').insertAdjacentHTML('beforeend', `<option value="${esc(categoriaInicial)}">${esc(ROTULO_CATEGORIA[categoriaInicial] || categoriaInicial)}</option>`);
+        $('fCategoria').value = categoriaInicial;
+      }
+      categoriaInicial = '';
     }
 
     const itens = d.itens || [];

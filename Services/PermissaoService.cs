@@ -144,6 +144,15 @@ public class ContextoAdmin
 
     public bool EhFuncionario => Usuario.Perfil == PerfilAdmin.Funcionario;
 
+    /// <summary>Seguranca (30/10): verificacao em duas etapas ligada nesta conta.</summary>
+    public bool MfaAtivo => MfaService.Ativo(Usuario);
+
+    /// <summary>Seguranca (30/10): o perfil desta conta e obrigado a ter a verificacao em duas etapas.</summary>
+    public bool MfaObrigatorio { get; init; }
+
+    /// <summary>Seguranca (30/10): sessao aberta sem a verificacao obrigatoria configurada (so abre "Minha seguranca").</summary>
+    public bool MfaPendente { get; init; }
+
     /// <summary>
     /// Acesso irrestrito: Administrador Geral ou usuario com acesso total
     /// ligado. Funcionario NUNCA tem acesso irrestrito, mesmo que a coluna
@@ -199,7 +208,7 @@ public class ContextoAdmin
 /// Esconder um botao no HTML nao protege nada: quem chamar
 /// DELETE /api/... na mao passa pelo mesmo caminho acima e leva 403 igual.
 /// </summary>
-public class PermissaoService(LanePetsDbContext db, SessionService sessions, EventosService eventos, IHttpContextAccessor http)
+public class PermissaoService(LanePetsDbContext db, SessionService sessions, EventosService eventos, IHttpContextAccessor http, MfaService mfa)
 {
     private ContextoAdmin? _cache;
     private string _cacheToken = "";
@@ -213,13 +222,24 @@ public class PermissaoService(LanePetsDbContext db, SessionService sessions, Eve
     /// administrador desativado para de operar mesmo que continue com o token
     /// na mao (regra 19).
     /// </summary>
+    /// <summary>Seguranca (30/10): quem ja foi resolvido nesta requisicao (para o 403 dizer de quem foi). Null = ninguem.</summary>
+    public ContextoAdmin? Atual => _cache;
+
     /// <summary>Etapa 4 (29/09): o token da requisicao — header X-LanePets-Admin, senao o informado (?token= ou corpo).</summary>
     public string Token(string? informado) => TokenPainel.Escolher(http.HttpContext, informado);
 
-    public async Task<ContextoAdmin> ResolverAsync(string token)
+    /// <param name="aceitarMfaPendente">
+    /// Seguranca (30/10): true so onde a sessao "pendente" pode chegar — admin/me, a tela e as rotas de
+    /// "Minha seguranca". Em todo o resto, quem ainda deve a verificacao em duas etapas leva 403 ERR-4031.
+    /// </param>
+    public async Task<ContextoAdmin> ResolverAsync(string token, bool aceitarMfaPendente = false)
     {
         token = Token(token);   // Etapa 4 (29/09): header X-LanePets-Admin tem prioridade sobre ?token= / corpo
-        if (_cache is not null && _cacheToken == token) return _cache;
+        if (_cache is not null && _cacheToken == token)
+        {
+            if (_cache.MfaPendente && !aceitarMfaPendente) throw new MfaPendenteException();
+            return _cache;
+        }
 
         var sessao = sessions.RequireAdmin(token);
 
@@ -241,11 +261,16 @@ public class PermissaoService(LanePetsDbContext db, SessionService sessions, Eve
             .ToListAsync();
 
         _cacheToken = token;
-        return _cache = new ContextoAdmin
+        _cache = new ContextoAdmin
         {
             Usuario = usuario,
-            Permissoes = permissoes.ToDictionary(p => p.Modulo, StringComparer.OrdinalIgnoreCase)
+            Permissoes = permissoes.ToDictionary(p => p.Modulo, StringComparer.OrdinalIgnoreCase),
+            MfaObrigatorio = mfa.Obrigatorio(usuario.Perfil),
+            // Pendente so enquanto a conta continua sem 2 etapas (se ligou por outra sessao, esta sessao vale inteira).
+            MfaPendente = sessao.MfaPendente && !MfaService.Ativo(usuario)
         };
+        if (_cache.MfaPendente && !aceitarMfaPendente) throw new MfaPendenteException();
+        return _cache;
     }
 
     /// <summary>
@@ -332,6 +357,9 @@ public class PermissaoService(LanePetsDbContext db, SessionService sessions, Eve
             unidade = contexto.UnidadeDoFuncionario,
             ultimoAcesso = contexto.Usuario.UltimoAcesso?.ToString("O")
         },
+        // Seguranca (30/10): o painel manda para "Minha seguranca" quando mfaPendente = true.
+        mfa = new { ativo = contexto.MfaAtivo, obrigatorio = contexto.MfaObrigatorio, pendente = contexto.MfaPendente },
+        mfaPendente = contexto.MfaPendente,
         acessoIrrestrito = contexto.AcessoIrrestrito,
         modulos = ModulosAdmin.Todos.ToDictionary(
             m => m.Chave,

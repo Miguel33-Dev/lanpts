@@ -32,7 +32,7 @@ namespace LanePets.Controllers;
 /// mesmo, e o ultimo Administrador Geral nao pode ser removido.
 /// </summary>
 [Route("api/admin/usuarios")]
-public class UsuariosAdminController(LanePetsDbContext db, PermissaoService permissoes, SessionService sessions) : ApiControllerBase
+public class UsuariosAdminController(LanePetsDbContext db, PermissaoService permissoes, SessionService sessions, MfaService mfa, AlertasSeguranca alertas, EmailService email) : ApiControllerBase
 {
     // =======================================================================
     // CATALOGO DE MODULOS — a tela de permissoes se monta a partir daqui
@@ -86,6 +86,10 @@ public class UsuariosAdminController(LanePetsDbContext db, PermissaoService perm
                         : liberados == 0 ? "Sem permissões" : $"{liberados} permiss{(liberados == 1 ? "ão" : "ões")}",
                     criadoEm = u.CriadoEm.ToString("O"),
                     ultimoAcesso = u.UltimoAcesso?.ToString("O"),
+                    // Seguranca (30/10): verificacao em duas etapas e sessoes abertas agora.
+                    mfaAtivo = MfaService.Ativo(u),
+                    mfaObrigatorio = mfa.Obrigatorio(u.Perfil),
+                    sessoesAbertas = sessions.ContarSessoesDoUsuario(u.Id),
                     // O frontend usa isto so para desabilitar botao. O bloqueio
                     // real esta nos endpoints abaixo.
                     editavel = contexto.EhGeral || u.Perfil != PerfilAdmin.Geral,
@@ -155,6 +159,9 @@ public class UsuariosAdminController(LanePetsDbContext db, PermissaoService perm
             await db.SaveChangesAsync();
             await permissoes.RegistrarAsync(contexto, "Criou administrador", novo,
                 $"Perfil {PerfilAdmin.Rotulo(novo.Perfil)}{(novo.Unidade.Length > 0 ? $" (unidade {novo.Unidade})" : "")}; acesso total {(novo.AcessoTotal ? "sim" : "não")}; sem permissões individuais.");
+            if (novo.Perfil == PerfilAdmin.Geral)   // Seguranca (30/10): o topo da hierarquia ganhou mais alguem
+                alertas.Disparar("Novo Administrador Geral criado", $"{contexto.Usuario.Email} criou o Administrador Geral {novo.Email}.",
+                    "novo-geral-" + novo.Id, contexto.Usuario.Id, contexto.Usuario.Email);
 
             return OkApi(new { id = novo.Id, nome = novo.Nome, email = novo.Email, criado = true });
         }
@@ -278,10 +285,74 @@ public class UsuariosAdminController(LanePetsDbContext db, PermissaoService perm
             alvo.SenhaSalt = salt;
             await db.SaveChangesAsync();
 
-            if (alvo.Id != contexto.Usuario.Id) sessions.EncerrarSessoesDoUsuario(alvo.Id);
+            // Quem estava logado com a senha antiga sai (no proprio Geral, so as OUTRAS sessoes — esta continua).
+            sessions.EncerrarSessoesDoUsuario(alvo.Id, exceto: alvo.Id == contexto.Usuario.Id ? permissoes.Token(req.Token) : "");
             await permissoes.RegistrarAsync(contexto, "Redefiniu senha", alvo, "Nova senha gravada em BCrypt.");
 
             return OkApi(new { redefinida = true });
+        }
+        catch (Exception ex) { return ErrorApi(ex); }
+    }
+
+    // =======================================================================
+    // SEGURANCA (30/10): verificacao em duas etapas e sessoes de OUTRO administrador
+    // =======================================================================
+
+    /// <summary>
+    /// Celular perdido: o Geral desliga a verificacao em duas etapas de outro administrador. As sessoes dele caem;
+    /// no proximo login ele configura de novo (se o perfil for obrigado, o painel so abre a configuracao).
+    /// A propria conta nao passa por aqui: e em "Minha segurança", com senha + codigo.
+    /// </summary>
+    [HttpPost("{id}/mfa/redefinir")]
+    public async Task<IActionResult> RedefinirMfa(string id, [FromBody] TokenRequest req)
+    {
+        try
+        {
+            var contexto = await permissoes.ExigirGeralAsync(req.Token ?? "");
+            var alvo = await CarregarAlvoAsync(id);
+            GarantirPodeMexerNoAlvo(contexto, alvo);
+            if (alvo.Id == contexto.Usuario.Id)
+                throw new AcessoNegadoException("Para a sua própria conta, use \"Minha segurança\" (pede a senha e um código).");
+            if (!MfaService.Ativo(alvo) && alvo.MfaSegredoPendente.Length == 0)
+                throw new Exception("Este administrador não tem verificação em duas etapas configurada.");
+
+            MfaService.Desligar(alvo);
+            await db.SaveChangesAsync();
+            var encerradas = sessions.EncerrarSessoesDoUsuario(alvo.Id);
+            await permissoes.RegistrarAsync(contexto, "Redefiniu a verificação em duas etapas", alvo,
+                $"Aplicativo e códigos de recuperação desligados; {encerradas} sessão(ões) encerrada(s). No próximo login a conta configura de novo.");
+            alertas.Disparar("Verificação em duas etapas redefinida", $"{contexto.Usuario.Email} desligou a verificação em duas etapas de {alvo.Email}.",
+                "mfa-redefinida-" + alvo.Id, contexto.Usuario.Id, contexto.Usuario.Email);
+            await email.EnviarAsync(alvo.Email, "LanePets · verificação em duas etapas redefinida",
+                $"""
+                Olá!
+
+                O Administrador Geral redefiniu a verificação em duas etapas do seu acesso ao painel LanePets.
+                No próximo login, configure de novo em "Minha segurança" (o aplicativo antigo deixou de valer).
+
+                Se você não pediu isso, avise o Administrador Geral.
+
+                Equipe LanePets
+                """);
+            return OkApi(new { redefinida = true, sessoesEncerradas = encerradas });
+        }
+        catch (Exception ex) { return ErrorApi(ex); }
+    }
+
+    /// <summary>Derruba as sessoes abertas de um administrador (no proprio Geral: as OUTRAS, nao esta).</summary>
+    [HttpPost("{id}/sessoes/encerrar")]
+    public async Task<IActionResult> EncerrarSessoes(string id, [FromBody] TokenRequest req)
+    {
+        try
+        {
+            var contexto = await permissoes.ExigirGeralAsync(req.Token ?? "");
+            var alvo = await CarregarAlvoAsync(id);
+            GarantirPodeMexerNoAlvo(contexto, alvo);
+            var proprio = alvo.Id == contexto.Usuario.Id;
+            var encerradas = sessions.EncerrarSessoesDoUsuario(alvo.Id, exceto: proprio ? permissoes.Token(req.Token) : "");
+            await permissoes.RegistrarAsync(contexto, "Encerrou sessões", alvo,
+                $"{encerradas} sessão(ões) encerrada(s){(proprio ? " (as outras sessões da própria conta)" : "")}.");
+            return OkApi(new { encerradas });
         }
         catch (Exception ex) { return ErrorApi(ex); }
     }
@@ -395,6 +466,9 @@ public class UsuariosAdminController(LanePetsDbContext db, PermissaoService perm
 
             await permissoes.RegistrarAsync(contexto, "Alterou permissões", alvo,
                 $"De [{resumoAnterior}] para [{Resumir(alvo.AcessoTotal, novas)}].");
+            if (alvo.AcessoTotal && resumoAnterior != "acesso total")   // Seguranca (30/10)
+                alertas.Disparar("Acesso total concedido", $"{contexto.Usuario.Email} ligou o acesso total de {alvo.Email}.",
+                    "acesso-total-" + alvo.Id, contexto.Usuario.Id, contexto.Usuario.Email);
 
             return OkApi(new { salvo = true, acessoTotal = alvo.AcessoTotal, modulos = novas.Count });
         }
@@ -517,6 +591,7 @@ public class UsuariosAdminController(LanePetsDbContext db, PermissaoService perm
     public record CriarUsuarioRequest(string? Token, string? Nome, string? Email, string? Telefone, string? Senha, string? ConfirmarSenha, bool Ativo = true, bool AcessoTotal = false, bool AdminGeral = false, string? Perfil = null, string? Unidade = null);
     public record EditarUsuarioRequest(string? Token, string? Nome, string? Email, string? Telefone, string? Perfil = null, string? Unidade = null);
     public record StatusUsuarioRequest(string? Token, bool Ativo);
+    public record TokenRequest(string? Token);
     public record SenhaUsuarioRequest(string? Token, string? Senha, string? ConfirmarSenha);
     public record ModuloPermissaoRequest(string Chave, bool Visualizar, bool Criar, bool Editar, bool Excluir);
     public record SalvarPermissoesRequest(string? Token, bool AcessoTotal, List<ModuloPermissaoRequest>? Modulos);

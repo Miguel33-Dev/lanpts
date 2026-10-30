@@ -4,6 +4,7 @@ using LanePets.Middleware;
 using LanePets.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.DataProtection;
 using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -86,6 +87,21 @@ builder.Services.AddDbContext<LanePetsDbContext>(options =>
 builder.Services.AddSingleton<SessionService>();
 builder.Services.AddHttpContextAccessor();   // Etapa 4 (29/09): PermissaoService le o token do header X-LanePets-Admin
 builder.Services.AddSingleton<TentativasLogin>();   // 29/09: trava contra forca bruta (Etapa 2 da auditoria)
+
+// ---------------------------------------------------------------------------
+// SEGURANCA (30/10): verificacao em duas etapas do painel + alertas de seguranca.
+// O segredo de cada conta e protegido pelo Data Protection do ASP.NET Core. As chaves ficam na pasta do banco
+// (LanePets/chaves; no Docker, /app/data/chaves, dentro do volume) — no lugar padrao elas sumiriam a cada deploy e
+// ninguem conseguiria mais gerar codigo. O aviso "sem XML encryptor" e esperado (a pasta ja e protegida como o
+// proprio banco) e fica fora do console.
+// ---------------------------------------------------------------------------
+builder.Services.AddDataProtection()
+    .SetApplicationName("LanePets")
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(caminhoDoBanco)) ?? ".", "chaves")));
+builder.Logging.AddFilter("Microsoft.AspNetCore.DataProtection.KeyManagement.XmlKeyManager", LogLevel.Error);
+builder.Services.AddSingleton<MfaService>();
+builder.Services.AddSingleton<DesafiosMfa>();
+builder.Services.AddSingleton<AlertasSeguranca>();
 builder.Services.AddSingleton<IChavesGoogle, ChavesGoogleJwks>();   // Tarefa 1: chaves publicas do Google (JWKS em cache)
 builder.Services.AddSingleton<GoogleTokenService>();
 builder.Services.AddScoped<SeedService>();
@@ -219,6 +235,14 @@ using (var scope = app.Services.CreateScope())
         var eventosApagados = await RetencaoEventos.ExecutarAsync(scope.ServiceProvider.GetRequiredService<LanePetsDbContext>(),
             app.Services.GetRequiredService<EventosService>(), DateTime.UtcNow);
         if (eventosApagados > 0) logger.LogInformation("LanePets: retenção do Log removeu {Total} evento(s) com mais de {Meses} meses.", eventosApagados, RetencaoEventos.Meses);
+        // Seguranca (30/10): socorro do dono do servidor — LanePets__Seguranca__RedefinirMfa=<e-mail> desliga a
+        // verificacao em duas etapas dessa conta (celular e codigos de recuperacao perdidos). Tirar a variavel depois.
+        if (await MfaService.RedefinirPelaConfiguracaoAsync(scope.ServiceProvider.GetRequiredService<LanePetsDbContext>(), app.Configuration) is { } mfaRedefinido)
+        {
+            logger.LogWarning("LanePets: verificação em duas etapas de {Email} DESLIGADA pela configuração LanePets:Seguranca:RedefinirMfa. Remova a variável depois do login.", mfaRedefinido);
+            await app.Services.GetRequiredService<EventosService>().RegistrarAsync(new("seguranca", "Verificação em duas etapas redefinida pela configuração do servidor", "aviso", "sistema",
+                Autor: mfaRedefinido, Detalhes: "LanePets:Seguranca:RedefinirMfa — no próximo login a conta configura de novo."));
+        }
         logger.LogInformation("LanePets: banco pronto em {Caminho}.", caminhoDoBanco);
     }
     catch (Exception ex)

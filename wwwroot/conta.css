@@ -1136,6 +1136,21 @@ dialog#modal-agenda-detalhes .cc-modal__corpo { max-height: min(88vh, 860px); ov
 @media (max-width: 520px) { .cc-completar__acoes, .cc-completar__acoes .botao { width: 100%; } }
 
 /* ---------------------------------------------------------------------------
+   Seguranca (30/10): faixa "Confirme o seu e-mail" (mesma familia visual do "complete seu cadastro").
+   --------------------------------------------------------------------------- */
+.cc-confirmar-email .cc-msg:empty { display: none; }
+.cc-confirmar-email .cc-msg { margin-top: 6px; }
+.cc-confirmar-email__codigo {
+  width: 150px; min-height: 42px; padding: 8px 10px; border-radius: 10px; border: 1px solid #f0c78f; background: #fff;
+  font: 700 1.05rem/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .25em; text-align: center; color: #5c3605;
+}
+.cc-confirmar-email__codigo:focus { outline: 2px solid #ef8f22; outline-offset: 1px; }
+@media (max-width: 520px) { .cc-confirmar-email__codigo { width: 100%; } }
+.cc-selo-email { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; font-size: .72rem; font-weight: 700; vertical-align: middle; }
+.cc-selo-email--ok { background: #e3f4e8; color: #1f7a45; }
+.cc-selo-email--pendente { background: #fdf0dd; color: #8a4f0a; }
+
+/* ---------------------------------------------------------------------------
    29/09: Avaliacoes com cara nova — resumo, formulario com previa ao vivo, pets em cartoes,
    sugestoes rapidas e lista em cartoes. So visual: dados e API sao os de sempre.
    --------------------------------------------------------------------------- */

@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace LanePets.Controllers;
 
 [Route("api/cliente")]
-public class ClientPortalController(LanePetsDbContext db, SessionService sessions, RealtimeNotifier realtime, EventosService eventos, EmailService email, IConfiguration config, GoogleTokenService google, TentativasLogin tentativas) : ApiControllerBase
+public class ClientPortalController(LanePetsDbContext db, SessionService sessions, RealtimeNotifier realtime, EventosService eventos, EmailService email, IConfiguration config, GoogleTokenService google, TentativasLogin tentativas, AlertasSeguranca alertas) : ApiControllerBase
 {
     /// <summary>Seguranca (29/09): IP de quem chamou, para a trava de tentativas.</summary>
     private string? Ip() => HttpContext.Connection.RemoteIpAddress?.ToString();
@@ -16,6 +16,7 @@ public class ClientPortalController(LanePetsDbContext db, SessionService session
     /// <summary>Senha errada: conta para a trava e, se acabou de bloquear, vira evento no Log.</summary>
     private async Task Errou(string conta, string autor)
     {
+        alertas.FalhaDeLogin(Ip());   // Seguranca (30/10): muitas falhas do mesmo endereco viram alerta para o Geral
         if (tentativas.Falhou(conta, Ip()))
             await Evento("seguranca", "Acesso bloqueado por excesso de tentativas", null,
                 detalhes: "Senhas erradas demais seguidas; novas tentativas ficam bloqueadas por alguns minutos.", nivel: "aviso", autor: autor);
@@ -88,6 +89,15 @@ public class ClientPortalController(LanePetsDbContext db, SessionService session
                 await AvisosClienteService.BoasVindasAsync(email, config, r.Email, cliente.Nome, "");
             }
             else if (vinculando) await Evento("seguranca", "Conta Google vinculada", cliente, cliente.Id, "Senha da conta conferida.", autor: r.Email);
+            // Seguranca (30/10): o Google ja conferiu este e-mail — conta pendente com o mesmo endereco fica confirmada.
+            var acessoGoogle = await db.UsuariosClientes.FirstOrDefaultAsync(u => u.ClienteId == cliente.Id);
+            if (acessoGoogle is not null && (novo || acessoGoogle.EmailPendente) && string.Equals(acessoGoogle.Email, g.Email, StringComparison.OrdinalIgnoreCase))
+            {
+                var estavaPendente = acessoGoogle.EmailPendente;
+                ConfirmacaoEmailService.Confirmar(acessoGoogle, DateTime.UtcNow);
+                await db.SaveChangesAsync();
+                if (estavaPendente) await Evento("seguranca", "E-mail confirmado", cliente, cliente.Id, "Pelo login com Google.", autor: acessoGoogle.Email);
+            }
             await Evento("autenticacao", "Login de cliente", cliente, detalhes: "Pelo Google.", autor: r.Email);
 
             var temPet = await db.Pets.AnyAsync(p => p.ClienteId == cliente.Id);
@@ -113,7 +123,9 @@ public class ClientPortalController(LanePetsDbContext db, SessionService session
             await realtime.NotificarAsync("clientes", "criado", new { cliente.Id, cliente.Nome });
             await Evento("cliente", "Conta de cliente criada", cliente, cliente.Id, $"Pet inicial: {pet.PetNome}.", autor: emailConta);
             await AvisosClienteService.BoasVindasAsync(email, config, emailConta, cliente.Nome, pet.PetNome);   // 28/09
-            return OkApi(new { token = sessions.CreateClient(cliente.Id), cliente = new { cliente.Nome, Email = emailConta } });
+            // Seguranca (30/10): com a confirmacao ligada, a conta nasce com o e-mail pendente e recebe o codigo.
+            var pendente = ConfirmacaoEmailService.Ligada(config) && await EnviarCodigoConfirmacaoAsync(cliente, "cadastro");
+            return OkApi(new { token = sessions.CreateClient(cliente.Id), cliente = new { cliente.Nome, Email = emailConta }, emailPendente = pendente });
         }
         catch (Exception ex) { return ErrorApi(ex); }
     }
@@ -132,7 +144,7 @@ public class ClientPortalController(LanePetsDbContext db, SessionService session
             catch (Exception) { await Errou(conta, (request.Email ?? "").Trim()); throw; }
             tentativas.Acertou(conta);
             await Evento("autenticacao", "Login de cliente", cliente, autor: user.Email);
-            return OkApi(new { token=sessions.CreateClient(cliente.Id), cliente = new { cliente.Nome, user.Email } });
+            return OkApi(new { token=sessions.CreateClient(cliente.Id), cliente = new { cliente.Nome, user.Email }, emailPendente = ConfirmacaoEmailService.Pendente(user, config) });
         }
         catch (Exception ex) { return ErrorApi(ex); }
     }
@@ -180,6 +192,8 @@ public class ClientPortalController(LanePetsDbContext db, SessionService session
                 DateTime.UtcNow, Recusar);
             // Quem estava logado com a senha antiga (outro aparelho) sai.
             sessions.EncerrarSessoesDoCliente(usuario.ClienteId);
+            // Seguranca (30/10): o codigo chegou neste e-mail — ele esta provado.
+            if (usuario.EmailPendente) { ConfirmacaoEmailService.Confirmar(usuario, DateTime.UtcNow); await db.SaveChangesAsync(); }
             var cliente = await db.Clientes.AsNoTracking().FirstOrDefaultAsync(c => c.Id == usuario.ClienteId);
             await Evento("seguranca", "Senha redefinida pelo código", cliente, usuario.ClienteId, "Sessões anteriores encerradas.", autor: usuario.Email);
             return OkApi(new { email = usuario.Email, message = "Senha redefinida. Entre com a nova senha." });
@@ -212,6 +226,8 @@ public class ClientPortalController(LanePetsDbContext db, SessionService session
                 cliente.ReceberAvisos,   // 28/09: avisos de agendamento por e-mail
                 googleVinculado = (usuario?.GoogleSub ?? "").Length > 0,   // Tarefa 1: login com Google
                 temSenha = (usuario?.SenhaHash ?? "").Length > 0,           // conta criada pelo Google nasce sem senha
+                emailPendente = ConfirmacaoEmailService.Pendente(usuario, config),   // Seguranca (30/10): confirmacao de e-mail
+                emailConfirmadoEm = usuario?.EmailConfirmadoEm,
                 fidelidade = await FidelidadeService.CartaoAsync(db, config, cliente.Id),   // 29/09: cartao fidelidade
                 // A mesma projecao usada pelos endpoints de pet, para a tela
                 // receber sempre os mesmos nomes de campo — venha o pet da
@@ -287,8 +303,21 @@ public class ClientPortalController(LanePetsDbContext db, SessionService session
             // Item 11.4b: senha atual, unicidade e gravacao em ContaClienteService.
             var (emailAntigo, novo) = await ContaClienteService.AlterarEmailAsync(db, cliente, request.NovoEmail, request.SenhaAtual, Recusar);
             await realtime.NotificarAsync("clientes", "atualizado", new { cliente.Id });
-            await Evento("seguranca", "E-mail de acesso alterado", cliente, cliente.Id, $"De {emailAntigo} para {novo}.", autor: novo);
-            return OkApi(new { email = novo, message = "E-mail de acesso atualizado. Use o novo e-mail no próximo login." });
+            // Seguranca (30/10): credencial trocada = os outros aparelhos saem (como na troca de senha), o endereco
+            // antigo e avisado e, com a confirmacao ligada, o novo precisa ser confirmado pelo codigo.
+            var outras = sessions.EncerrarSessoesDoCliente(cliente.Id, Token());
+            await Evento("seguranca", "E-mail de acesso alterado", cliente, cliente.Id, $"De {emailAntigo} para {novo}.{(outras > 0 ? " Outras sessões encerradas." : "")}", autor: novo);
+            if (!string.Equals(emailAntigo, novo, StringComparison.OrdinalIgnoreCase))
+                await email.EnviarAsync(emailAntigo, "LanePets · o e-mail da sua conta foi trocado", ConfirmacaoEmailService.TextoEmailTrocado(cliente.Nome, novo));
+            var pendente = ConfirmacaoEmailService.Ligada(config) && !string.Equals(emailAntigo, novo, StringComparison.OrdinalIgnoreCase)
+                && await EnviarCodigoConfirmacaoAsync(cliente, "troca de e-mail");
+            return OkApi(new
+            {
+                email = novo, emailPendente = pendente,
+                message = pendente
+                    ? $"E-mail de acesso atualizado. Enviamos um código para {novo}: digite-o aqui para confirmar o novo endereço."
+                    : "E-mail de acesso atualizado. Use o novo e-mail no próximo login."
+            });
         }
         catch (Exception ex) { return ErrorApi(ex); }
     }
@@ -537,6 +566,7 @@ public class ClientPortalController(LanePetsDbContext db, SessionService session
         try
         {
             var cliente = await Cliente();
+            await ExigirEmailConfirmadoAsync(cliente, "contratar o seguro");   // Seguranca (30/10)
             // Item 11.4c: plano do catalogo, pet da conta, forma de pagamento e cartao em SegurosClienteService.
             var solicitacao = await SegurosClienteService.ContratarAsync(db, cliente,
                 request.PlanoId, request.PetId, request.MetodoPagamento, request.CartaoFinal, request.Observacao);
@@ -652,6 +682,7 @@ public class ClientPortalController(LanePetsDbContext db, SessionService session
         try
         {
             var cliente = await Cliente();
+            await ExigirEmailConfirmadoAsync(cliente, "agendar");   // Seguranca (30/10)
             // Item 11.4: validacao (pet da conta, unidade, servico, capacidade) e gravacao em AgendamentosClienteService.
             var (appointment, servicos) = await AgendamentosClienteService.CriarAsync(db, cliente, new(
                 request.PetId, request.ServicoId, request.Unidade, request.Data, request.Horario,
@@ -678,6 +709,7 @@ public class ClientPortalController(LanePetsDbContext db, SessionService session
         try
         {
             var cliente = await Cliente();
+            await ExigirEmailConfirmadoAsync(cliente, "fazer pedidos");   // Seguranca (30/10)
             // Item 11.4: validacao, baixa no livro de estoque e pagamento em PedidosService.
             var (pedido, produto, retirada, alerta) = await PedidosService.CriarDoClienteAsync(db, cliente,
                 request.ProdutoId, request.Quantidade, request.FormaPagamento, request.Unidade);
@@ -698,6 +730,7 @@ public class ClientPortalController(LanePetsDbContext db, SessionService session
         try
         {
             var cliente = await Cliente();
+            await ExigirEmailConfirmadoAsync(cliente, "fazer pedidos");   // Seguranca (30/10)
             var criados = await PedidosService.CriarVariosDoClienteAsync(db, cliente,
                 (request.Itens ?? []).Select(i => new PedidosService.ItemSacola(i.ProdutoId, i.Quantidade)).ToList(),
                 request.FormaPagamento, request.Unidade);
@@ -717,10 +750,93 @@ public class ClientPortalController(LanePetsDbContext db, SessionService session
         catch (Exception ex) { return ErrorApi(ex); }
     }
 
+    // -----------------------------------------------------------------------
+    // CONFIRMACAO DE E-MAIL (Seguranca, 30/10) — regra em ConfirmacaoEmailService.
+    // -----------------------------------------------------------------------
+
+    /// <summary>Confirma o e-mail da conta com o codigo de 6 digitos.</summary>
+    [HttpPost("conta/email/confirmar")] [EnableRateLimiting("sensivel")]
+    public async Task<IActionResult> ConfirmarEmail([FromBody] ConfirmarEmailRequest request)
+    {
+        try
+        {
+            var cliente = await Cliente();
+            var usuario = await db.UsuariosClientes.FirstOrDefaultAsync(u => u.ClienteId == cliente.Id) ?? throw new UnauthorizedAccessException("Cliente não localizado.");
+            var conta = "confirmar-email:" + usuario.Id;
+            tentativas.Conferir(conta, Ip());
+            if (!usuario.EmailPendente) return OkApi(new { emailPendente = false, message = "Seu e-mail já está confirmado." });
+            try
+            {
+                await ConfirmacaoEmailService.ConfirmarAsync(db, usuario, request.Codigo, DateTime.UtcNow,
+                    motivo => Evento("seguranca", "Confirmação de e-mail recusada", cliente, cliente.Id, motivo, "aviso", usuario.Email));
+            }
+            catch (Exception ex) when (ex.GetType() == typeof(Exception)) { await Errou(conta, usuario.Email); throw; }
+            tentativas.Acertou(conta);
+            await Evento("seguranca", "E-mail confirmado", cliente, cliente.Id, "Pelo código enviado por e-mail.", autor: usuario.Email);
+            return OkApi(new { emailPendente = false, message = "E-mail confirmado! Agendamentos, loja e Seguro Pet liberados." });
+        }
+        catch (Exception ex) { return ErrorApi(ex); }
+    }
+
+    /// <summary>Manda um codigo novo de confirmacao (ate 3 por hora; os anteriores deixam de valer).</summary>
+    [HttpPost("conta/email/reenviar")] [EnableRateLimiting("sensivel")]
+    public async Task<IActionResult> ReenviarConfirmacao()
+    {
+        try
+        {
+            var cliente = await Cliente();
+            var usuario = await db.UsuariosClientes.AsNoTracking().FirstOrDefaultAsync(u => u.ClienteId == cliente.Id) ?? throw new UnauthorizedAccessException("Cliente não localizado.");
+            if (!ConfirmacaoEmailService.Pendente(usuario, config)) return OkApi(new { emailPendente = false, message = "Seu e-mail já está confirmado." });
+            if (!await EnviarCodigoConfirmacaoAsync(cliente, "novo pedido"))
+                throw new Exception($"Você já pediu {ConfirmacaoEmailService.MaxPedidosPorHora} códigos na última hora. Use o último código recebido ou aguarde um pouco.");
+            return OkApi(new { emailPendente = true, message = $"Enviamos um novo código para {usuario.Email}. Ele vale por {ConfirmacaoEmailService.HorasValidade} horas." });
+        }
+        catch (Exception ex) { return ErrorApi(ex); }
+    }
+
+    /// <summary>Gera o codigo, manda o e-mail e registra o evento (nunca o codigo). false = limite por hora.</summary>
+    private async Task<bool> EnviarCodigoConfirmacaoAsync(Cliente cliente, string motivo)
+    {
+        var usuario = await db.UsuariosClientes.FirstOrDefaultAsync(u => u.ClienteId == cliente.Id);
+        if (usuario is null) return false;
+        var codigo = await ConfirmacaoEmailService.GerarAsync(db, usuario, DateTime.UtcNow);
+        if (codigo is null)
+        {
+            await Evento("seguranca", "Código de confirmação de e-mail recusado", cliente, cliente.Id, $"Limite de {ConfirmacaoEmailService.MaxPedidosPorHora} pedidos por hora.", "aviso", usuario.Email);
+            return false;
+        }
+        var enviado = await email.EnviarAsync(usuario.Email, "LanePets · confirme o seu e-mail", ConfirmacaoEmailService.TextoEmail(cliente.Nome, codigo));
+        await Evento("seguranca", enviado ? "Código de confirmação de e-mail enviado" : "Falha ao enviar código de confirmação de e-mail", cliente, cliente.Id,
+            enviado ? $"Para {usuario.Email} ({motivo})." : "Envio de e-mail falhou; ver log do servidor.", enviado ? "info" : "erro", usuario.Email);
+        return true;
+    }
+
+    /// <summary>Agendar / pedir / contratar: com a confirmacao ligada, o e-mail precisa estar confirmado.</summary>
+    private async Task ExigirEmailConfirmadoAsync(Cliente cliente, string paraQue)
+    {
+        if (!ConfirmacaoEmailService.Ligada(config)) return;
+        ConfirmacaoEmailService.Exigir(await db.UsuariosClientes.AsNoTracking().FirstOrDefaultAsync(u => u.ClienteId == cliente.Id), config, paraQue);
+    }
+
+    /// <summary>Seguranca (30/10): "Sair dos outros aparelhos" — encerra as outras sessoes desta conta.</summary>
+    [HttpPost("sessoes/encerrar")]
+    public async Task<IActionResult> EncerrarOutrasSessoes()
+    {
+        try
+        {
+            var cliente = await Cliente();
+            var n = sessions.EncerrarSessoesDoCliente(cliente.Id, Token());
+            await Evento("seguranca", "Outras sessões encerradas pelo cliente", cliente, cliente.Id, $"{n} sessão(ões) encerrada(s).");
+            return OkApi(new { encerradas = n, message = n == 0 ? "Nenhum outro aparelho estava conectado." : $"{n} outro{(n == 1 ? "" : "s")} aparelho{(n == 1 ? "" : "s")} desconectado{(n == 1 ? "" : "s")}." });
+        }
+        catch (Exception ex) { return ErrorApi(ex); }
+    }
+
     private string Token() => Request.Headers["X-LanePets-Client"].FirstOrDefault() ?? "";
     private async Task<Cliente> Cliente() { var session = sessions.RequireClient(Token()); return await db.Clientes.FindAsync(session.AdminToken) ?? throw new UnauthorizedAccessException("Cliente não localizado."); }
     public record CadastroRequest(string? Nome, string? Email, string? Senha, string? Telefone, string? Endereco, string? Pet, string? Tipo, string? Raca);
     public record LoginRequest(string? Email, string? Senha);
+    public record ConfirmarEmailRequest(string? Codigo);
     public record GoogleLoginRequest(string? Credential, string? Senha);
     public record EsqueciSenhaRequest(string? Email);
     public record AvisosRequest(bool Receber);

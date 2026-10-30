@@ -671,6 +671,43 @@
       </div>`;
     caixa.hidden = false;
   }
+  /* Seguranca (30/10): faixa para confirmar o e-mail com o codigo. Some sozinha quando confirmado. */
+  function renderConfirmarEmail() {
+    const caixa = $('#cc-confirmar-email');
+    if (!caixa) return;
+    caixa.hidden = !conta.emailPendente;
+    if (!conta.emailPendente) return;
+    texto('#ce-texto', `Enviamos um código de 6 dígitos para ${conta.email}. Digite-o aqui para liberar agendamentos, loja e Seguro Pet.`);
+  }
+  $('#ce-codigo').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); });
+  $('#cc-confirmar-email').addEventListener('submit', event => {
+    event.preventDefault();
+    comBotao($('#ce-confirmar'), 'Confirmando…', async () => {
+      aviso('#ce-msg', '');
+      const codigo = $('#ce-codigo').value;
+      if (!/^\d{6}$/.test(codigo)) return aviso('#ce-msg', 'O código tem 6 dígitos.', true);
+      try {
+        const r = await api('conta/email/confirmar', { method: 'POST', body: JSON.stringify({ codigo }) });
+        $('#ce-codigo').value = '';
+        await abrir();
+        toast('\u2713 ' + ((r && r.message) || 'E-mail confirmado.'));
+      } catch (e) {
+        console.error('[LanePets] Falha ao confirmar o e-mail:', e);
+        aviso('#ce-msg', e.status === 401 ? 'Sua sessão expirou. Entre novamente.' : e.message, true);
+      }
+    });
+  });
+  $('#ce-reenviar').addEventListener('click', event => comBotao(event.currentTarget, 'Enviando…', async () => {
+    aviso('#ce-msg', '');
+    try {
+      const r = await api('conta/email/reenviar', { method: 'POST', body: '{}' });
+      aviso('#ce-msg', (r && r.message) || 'Enviamos um novo código.');
+    } catch (e) {
+      console.error('[LanePets] Falha ao reenviar o código de confirmação:', e);
+      aviso('#ce-msg', e.status === 401 ? 'Sua sessão expirou. Entre novamente.' : e.message, true);
+    }
+  }));
+
   document.addEventListener('click', event => {
     const b = event.target.closest('[data-completar]');
     if (!b) return;
@@ -694,8 +731,12 @@
     html('#cc-dados-2', campos);
     // Tarefa 1: conta criada pelo Google nasce sem senha (temSenha=false); conta antiga sem o campo = tem senha.
     const semSenha = conta.temSenha === false;
+    /* Seguranca (30/10): selo do e-mail confirmado/pendente (so quando a confirmacao esta ligada no servidor). */
+    const seloEmail = conta.emailPendente
+      ? '<span class="cc-selo-email cc-selo-email--pendente">não confirmado</span>'
+      : conta.emailConfirmadoEm ? '<span class="cc-selo-email cc-selo-email--ok">confirmado</span>' : '';
     html('#cc-acesso', `
-      <div class="cc-dado"><dt>E-mail de acesso</dt><dd>${esc(conta.email) || '—'}</dd></div>
+      <div class="cc-dado"><dt>E-mail de acesso</dt><dd>${esc(conta.email) || '—'}${seloEmail}</dd></div>
       <div class="cc-dado"><dt>Senha</dt><dd>${semSenha ? 'Ainda não criada — você entra com o Google' : '••••••••'}</dd></div>
       <div class="cc-dado"><dt>Conta Google</dt><dd>${conta.googleVinculado ? 'Vinculada' : 'Não vinculada'}</dd></div>`);
     // 28/09: avisos por e-mail. Conta antiga sem o campo = ligado (o padrao do banco).
@@ -3655,6 +3696,7 @@
       exibirPortal(true);
 
       renderPerfil();
+      renderConfirmarEmail();   /* Seguranca (30/10) */
       renderCompletar();
       renderResumo();
       renderProximo();
@@ -4228,6 +4270,18 @@
     } catch (e) {
       console.error('[LanePets] Falha ao alterar o e-mail:', e);
       aviso('#em-msg', e.status === 401 ? 'Sua sessão expirou. Entre novamente.' : e.message, true);
+    }
+  });
+
+  /* Seguranca (30/10): encerra as outras sessoes desta conta (POST sessoes/encerrar); este aparelho continua. */
+  $('#cc-sair-outros').onclick = event => comBotao(event.currentTarget, 'Desconectando…', async () => {
+    aviso('#so-msg', '');
+    try {
+      const r = await api('sessoes/encerrar', { method: 'POST', body: '{}' });
+      toast('\u2713 ' + ((r && r.message) || 'Outros aparelhos desconectados.'));
+    } catch (e) {
+      console.error('[LanePets] Falha ao encerrar as outras sessões:', e);
+      aviso('#so-msg', e.status === 401 ? 'Sua sessão expirou. Entre novamente.' : e.message, true);
     }
   });
 

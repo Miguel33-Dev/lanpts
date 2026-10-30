@@ -72,7 +72,10 @@
     desativar:  svg('<circle cx="12" cy="12" r="9"/><path d="M10 9.5v5M14 9.5v5"/>'),
     ativar:     svg('<circle cx="12" cy="12" r="9"/><path d="M10.2 8.6 15.5 12l-5.3 3.4Z"/>'),
     excluir:    svg('<path d="M3.5 6h17"/><path d="M8.5 6V4.5A1.5 1.5 0 0 1 10 3h4a1.5 1.5 0 0 1 1.5 1.5V6"/><path d="M6.5 6.5 7.4 19a2 2 0 0 0 2 1.9h5.2a2 2 0 0 0 2-1.9l.9-12.5"/><path d="M10.5 10.5v6M13.5 10.5v6"/>'),
-    menu:       svg('<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>')
+    menu:       svg('<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>'),
+    /* Seguranca (30/10) */
+    mfa:        svg('<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/>'),
+    sessoes:    svg('<path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M9 16.5 4.5 12 9 7.5"/><path d="M4.5 12H15"/>')
   };
 
   /* ------------------------------------------------------------------ API */
@@ -136,6 +139,14 @@
         ? { acao: 'status', icone: 'desativar', rotulo: 'Desativar usuário', curto: 'Desativar' }
         : { acao: 'status', icone: 'ativar', rotulo: 'Ativar usuário', curto: 'Ativar' });
       itens.push({ acao: 'excluir', icone: 'excluir', rotulo: 'Excluir usuário', curto: 'Excluir', perigo: true });
+    }
+
+    /* Seguranca (30/10): celular perdido -> o Geral redefine a 2 etapas de outra conta; e derruba sessoes abertas. */
+    if (souAdminGeral && u.editavel && !u.ehVoce && u.mfaAtivo) {
+      itens.push({ acao: 'mfa', icone: 'mfa', rotulo: 'Redefinir verificação em duas etapas', curto: 'Redefinir 2 etapas' });
+    }
+    if (souAdminGeral && u.editavel && (u.sessoesAbertas || 0) > (u.ehVoce ? 1 : 0)) {
+      itens.push({ acao: 'sessoes', icone: 'sessoes', rotulo: u.ehVoce ? 'Encerrar minhas outras sessões' : 'Encerrar sessões abertas', curto: 'Encerrar sessões' });
     }
 
     return itens;
@@ -221,6 +232,13 @@
     }
   }
 
+  /* Seguranca (30/10): verificacao em duas etapas da conta. */
+  function seloMfa(u) {
+    if (u.mfaAtivo) return ' <span class="badge badge-info" title="Verificação em duas etapas ativa">2 etapas</span>';
+    if (u.mfaObrigatorio) return ' <span class="badge badge-warning" title="Obrigatória para este perfil; a conta configura no próximo login">2 etapas pendente</span>';
+    return '';
+  }
+
   function desenhar() {
     const busca = ($('busca').value || '').trim().toLowerCase();
     const status = $('filtroStatus').value;
@@ -237,9 +255,9 @@
         <td><strong>${esc(u.nome)}</strong>${u.ehVoce ? ' <span class="chip">você</span>' : ''}</td>
         <td>${esc(u.email)}</td>
         <td>${seloPerfil(u)}</td>
-        <td>${u.ativo ? '<span class="badge badge-success">Ativo</span>' : '<span class="badge badge-danger">Inativo</span>'}</td>
+        <td>${u.ativo ? '<span class="badge badge-success">Ativo</span>' : '<span class="badge badge-danger">Inativo</span>'}${seloMfa(u)}</td>
         <td>${u.acessoTotal ? '<span class="badge badge-warning">Acesso total</span>' : esc(u.acessoResumo)}</td>
-        <td class="small-note">${dataCurta(u.ultimoAcesso)}</td>
+        <td class="small-note">${dataCurta(u.ultimoAcesso)}${u.sessoesAbertas ? `<br>${u.sessoesAbertas} sess${u.sessoesAbertas === 1 ? 'ão aberta' : 'ões abertas'}` : ''}</td>
         <td>${celulaAcoes(u)}</td>
       </tr>`).join('');
 
@@ -650,6 +668,38 @@
         if (!confirmado) return;
         await comCarregamento(botao, () =>
           enviar('POST', '/admin/usuarios/' + encodeURIComponent(u.id) + '/status', { ativo: !u.ativo }));
+        return carregar();
+      }
+
+      if (botao.dataset.acao === 'mfa') {
+        const confirmado = await confirmar({
+          titulo: 'Redefinir a verificação em duas etapas?',
+          texto: 'Use quando a pessoa perdeu o celular. O aplicativo e os códigos de recuperação dela deixam de valer, as sessões abertas caem e, no próximo login, ela configura de novo.',
+          nome: u.nome, email: u.email,
+          rotuloOk: 'Redefinir 2 etapas',
+          perigo: true
+        });
+        if (!confirmado) return;
+        await comCarregamento(botao, () =>
+          enviar('POST', '/admin/usuarios/' + encodeURIComponent(u.id) + '/mfa/redefinir', {}));
+        if (window.toast) window.toast('Verificação em duas etapas redefinida.');
+        return carregar();
+      }
+
+      if (botao.dataset.acao === 'sessoes') {
+        const confirmado = await confirmar({
+          titulo: u.ehVoce ? 'Encerrar as suas outras sessões?' : 'Encerrar as sessões abertas?',
+          texto: u.ehVoce
+            ? 'Os outros computadores e celulares conectados à sua conta saem do painel. Esta sessão continua.'
+            : 'Esta conta sai do painel em todos os aparelhos agora. Ela pode entrar de novo com a senha.',
+          nome: u.nome, email: u.email,
+          rotuloOk: 'Encerrar sessões',
+          perigo: !u.ehVoce
+        });
+        if (!confirmado) return;
+        const r = await comCarregamento(botao, () =>
+          enviar('POST', '/admin/usuarios/' + encodeURIComponent(u.id) + '/sessoes/encerrar', {}));
+        if (window.toast) window.toast(r && typeof r.encerradas === 'number' ? `${r.encerradas} sessão(ões) encerrada(s).` : 'Sessões encerradas.');
         return carregar();
       }
 

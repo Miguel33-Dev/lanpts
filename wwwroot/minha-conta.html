@@ -6,7 +6,7 @@
   <title>LanePets | Minha conta</title>
   <link rel="stylesheet" href="publico.css?v=13">
   <link rel="stylesheet" href="auth.css?v=6">
-  <link rel="stylesheet" href="conta.css?v=27">
+  <link rel="stylesheet" href="conta.css?v=28">
   <style>
     /* A área do cliente vive em conta.css e as telas de acesso em auth.css.
        Aqui fica apenas o que depende da alternância entre as duas. */
@@ -428,6 +428,17 @@
             <p>Bem-vindo à sua área do LanePets. Acompanhe seus pets, serviços e pedidos em um só lugar.</p>
           </div>
 
+          <!-- Seguranca (30/10): confirmar o e-mail com o codigo (agendar, loja e seguro dependem disso) -->
+          <form class="cc-completar cc-confirmar-email" id="cc-confirmar-email" hidden novalidate>
+            <div><strong>Confirme o seu e-mail</strong><p id="ce-texto">Enviamos um código de 6 dígitos para o seu e-mail. Digite-o aqui para liberar agendamentos, loja e Seguro Pet.</p>
+              <p class="cc-msg" id="ce-msg"></p></div>
+            <div class="cc-completar__acoes">
+              <input id="ce-codigo" class="cc-confirmar-email__codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-label="Código de confirmação">
+              <button class="botao primario" type="submit" id="ce-confirmar">Confirmar</button>
+              <button class="botao claro" type="button" id="ce-reenviar">Enviar outro código</button>
+            </div>
+          </form>
+
           <!-- Tarefa 1: conta criada pelo Google nasce sem telefone e sem pet -->
           <div class="cc-completar" id="cc-completar" hidden></div>
 
@@ -791,7 +802,9 @@
             <div class="cc-form__acoes" style="margin-top:16px;justify-content:flex-start">
               <button class="botao claro" type="button" id="cc-alterar-email">Alterar e-mail</button>
               <button class="botao claro" type="button" id="cc-alterar-senha">Alterar senha</button>
+              <button class="botao claro" type="button" id="cc-sair-outros">Sair dos outros aparelhos</button>
             </div>
+            <p class="cc-msg" id="so-msg"></p>
           </section>
 
           <section class="cc-painel" id="cc-painel-avisos">
@@ -1044,7 +1057,7 @@
   <script src="js/config.js"></script>
   <script src="js/http.js?v=5"></script>
   <script src="js/auth-ui.js?v=5"></script>
-  <script src="js/minha-conta.js?v=38"></script>
+  <script src="js/minha-conta.js?v=39"></script>
 <!-- ---------- Modal: detalhes do pedido ----------
        Somente leitura, montado com o pedido que a tela ja recebeu em
        GET /api/cliente/conta. Nenhuma chamada nova. -->

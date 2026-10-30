@@ -75,6 +75,39 @@
 
       </div>
 
+      <!-- ---------- Seguranca (30/10): segundo passo — codigo do aplicativo autenticador ---------- -->
+      <div class="lp-painel" id="painel-mfa">
+        <span class="lp-badge lp-badge--admin">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="m9 12 2 2 4-4"/></svg>
+          Verificação em duas etapas
+        </span>
+
+        <h1>Digite o código</h1>
+        <p class="lp-card__sub" id="mfa-sub">Abra o aplicativo autenticador do seu celular e digite o código de 6 dígitos da conta LanePets.</p>
+
+        <p class="lp-alert lp-alert--erro" id="mfa-aviso" role="alert" aria-live="assertive">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5"/><path d="M12 16.2h.01"/></svg>
+          <span></span>
+        </p>
+
+        <form id="form-mfa" novalidate>
+          <div class="lp-field">
+            <div class="lp-field__topo"><label for="mfa-codigo" id="mfa-rotulo">Código do aplicativo</label><a class="lp-field__link" href="#recuperacao" id="mfa-alternar">Usar um código de recuperação</a></div>
+            <div class="lp-input">
+              <svg class="lp-input__icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>
+              <input id="mfa-codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" style="letter-spacing:.3em;font-variant-numeric:tabular-nums">
+            </div>
+            <span class="lp-field__msg"></span>
+          </div>
+          <button class="lp-btn lp-btn--primario" type="submit" id="mfa-entrar">
+            <span class="lp-spin" aria-hidden="true"></span>
+            <span class="lp-btn__texto">Verificar e entrar</span>
+          </button>
+        </form>
+
+        <p class="lp-card__foot">Perdeu o celular e os códigos? Peça ao Administrador Geral para redefinir. <a href="#login" id="mfa-voltar">Voltar</a></p>
+      </div>
+
       <!-- ---------- 29/09: esqueci a senha do painel (mesmas regras da area do cliente) ---------- -->
       <div class="lp-painel" id="painel-recuperar">
         <span class="lp-badge lp-badge--admin">
@@ -227,6 +260,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: valEmail, senha: senha.value })
         });
+        if (data.mfa) { abrirMfa(data.desafio); return; }   // 30/10: conta com verificacao em duas etapas
         concluirEntrada(data, botao);
       } catch (erro) {
         UI.carregando(botao, false);
@@ -239,6 +273,10 @@
 
     function concluirEntrada(data, botaoUsado) {
       sessionStorage.setItem('lanePetsAuthToken', data.token);
+      /* Seguranca (30/10): perfil obrigado a ter 2 etapas e ainda sem -> configurar antes de tudo. */
+      if (data.mfaPendente) { UI.carregando(botaoUsado, true, 'Configurar segurança…'); location.href = 'seguranca-conta.html?obrigatorio=1'; return; }
+      if (typeof data.codigosRecuperacaoRestantes === 'number')
+        try { sessionStorage.setItem('lanePetsAvisoCodigos', String(data.codigosRecuperacaoRestantes)); } catch (_) {}
       /* O administrador vai direto para o painel — nunca para a área do cliente.
          PARA QUAL pagina do painel depende do que ele pode ver: mandar todo
          mundo para index.html jogaria um usuario que so tem Produtos direto
@@ -246,6 +284,70 @@
       UI.carregando(botaoUsado, true, 'Acesso liberado…');
       location.href = primeiraPaginaPermitida(data.permissoes);
     }
+
+    /* ---------- Seguranca (30/10): segundo passo do login ---------- */
+    const formMfa = $('#form-mfa'), campoMfa = $('#mfa-codigo');
+    let desafioMfa = '', porRecuperacao = false;
+    UI.ligarCampos(formMfa);
+
+    function modoRecuperacao(sim) {
+      porRecuperacao = sim;
+      campoMfa.value = '';
+      campoMfa.maxLength = sim ? 9 : 6;
+      campoMfa.inputMode = sim ? 'text' : 'numeric';
+      campoMfa.placeholder = sim ? 'XXXX-XXXX' : '000000';
+      $('#mfa-rotulo').textContent = sim ? 'Código de recuperação' : 'Código do aplicativo';
+      $('#mfa-alternar').textContent = sim ? 'Usar o código do aplicativo' : 'Usar um código de recuperação';
+      $('#mfa-sub').textContent = sim
+        ? 'Digite um dos 10 códigos de recuperação que você guardou ao ativar a verificação. Cada um vale uma vez.'
+        : 'Abra o aplicativo autenticador do seu celular e digite o código de 6 dígitos da conta LanePets.';
+      campoMfa.focus();
+    }
+
+    function abrirMfa(desafio) {
+      desafioMfa = desafio;
+      UI.carregando(botao, false);
+      mostrarPainel('mfa');
+      UI.alerta('#mfa-aviso', '');
+      modoRecuperacao(false);
+    }
+
+    campoMfa.addEventListener('input', () => {
+      campoMfa.value = porRecuperacao
+        ? campoMfa.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 9)
+        : campoMfa.value.replace(/\D/g, '').slice(0, 6);
+    });
+    $('#mfa-alternar').addEventListener('click', e => { e.preventDefault(); modoRecuperacao(!porRecuperacao); });
+    $('#mfa-voltar').addEventListener('click', e => { e.preventDefault(); desafioMfa = ''; mostrarPainel('login'); senha.value = ''; senha.focus(); });
+
+    formMfa.addEventListener('submit', async event => {
+      event.preventDefault();
+      UI.limpar(formMfa);
+      UI.alerta('#mfa-aviso', '');
+      const valor = campoMfa.value.trim();
+      const ok = porRecuperacao ? valor.replace(/-/g, '').length === 8 : /^\d{6}$/.test(valor);
+      if (!ok) { UI.erro(campoMfa, porRecuperacao ? 'O código de recuperação tem 8 letras/números.' : 'O código tem 6 dígitos.'); return; }
+      UI.carregando('#mfa-entrar', true, 'Verificando…');
+      try {
+        const data = await LanePetsHttp.request('login/mfa', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ desafio: desafioMfa, codigo: valor })
+        });
+        concluirEntrada(data, $('#mfa-entrar'));
+      } catch (erro) {
+        UI.carregando('#mfa-entrar', false);
+        /* Desafio vencido ou errado demais: volta para a senha. */
+        if (erro.status === 401 || /e-mail e senha de novo/i.test(erro.message || '')) {
+          mostrarPainel('login');
+          UI.alerta('#aviso', erro.message || 'A verificação expirou. Entre de novo.');
+          senha.value = ''; senha.focus();
+          return;
+        }
+        UI.alerta('#mfa-aviso', erro.message || 'Código inválido.');
+        UI.erro(campoMfa, 'Confira o código.');
+        campoMfa.select();
+      }
+    });
 
     /* ---------- 29/09: esqueci a senha do painel ---------- */
     const formPedir = $('#form-rec-pedir'), formTrocar = $('#form-rec-trocar');
@@ -256,7 +358,7 @@
 
     function mostrarPainel(nome) {
       document.querySelectorAll('.lp-painel').forEach(p => p.classList.toggle('is-ativo', p.id === 'painel-' + nome));
-      ['#aviso', '#info', '#rec-aviso', '#rec-info'].forEach(id => UI.alerta(id, ''));
+      ['#aviso', '#info', '#rec-aviso', '#rec-info', '#mfa-aviso'].forEach(id => UI.alerta(id, ''));
     }
     function etapa(nome) {
       mostrarPainel('recuperar');

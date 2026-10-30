@@ -80,8 +80,8 @@ public class PlanoSeguro { public string Id { get; set; } = ""; public string No
 // DataCancelamento fica nula enquanto o contrato nao for cancelado: o
 // cancelamento muda o Status e carimba a data, sem apagar o registro.
 public class SolicitacaoSeguro { public string Id { get; set; } = ""; public string PlanoSeguroId { get; set; } = ""; public string NomePlano { get; set; } = ""; public string ClienteId { get; set; } = ""; public string PetId { get; set; } = ""; public string NomeCliente { get; set; } = ""; public string Telefone { get; set; } = ""; public string NomePet { get; set; } = ""; public string Observacao { get; set; } = ""; public string Status { get; set; } = "Pendente"; public DateTime CriadoEm { get; set; } = DateTime.UtcNow; public decimal Valor { get; set; } public string MetodoPagamento { get; set; } = ""; public string PagamentoStatus { get; set; } = "Pendente"; public string CartaoFinal { get; set; } = ""; public DateTime? DataCancelamento { get; set; } }
-public class UsuarioCliente { public string Id { get; set; } = ""; public string ClienteId { get; set; } = ""; public string Email { get; set; } = ""; public string SenhaHash { get; set; } = ""; public string SenhaSalt { get; set; } = ""; public DateTime CriadoEm { get; set; } = DateTime.UtcNow; /* Tarefa 1 (28/09): "sub" da conta Google vinculada; vazio = sem Google. Conta criada so pelo Google tem SenhaHash vazio. */ public string GoogleSub { get; set; } = ""; }
-public class UsuarioAdministrador { public string Id { get; set; } = ""; public string Email { get; set; } = ""; public string SenhaHash { get; set; } = ""; public string SenhaSalt { get; set; } = ""; public bool Ativo { get; set; } = true; public DateTime CriadoEm { get; set; } = DateTime.UtcNow; public string Nome { get; set; } = ""; public string Telefone { get; set; } = ""; public string Perfil { get; set; } = "Admin"; public bool AcessoTotal { get; set; } public DateTime? UltimoAcesso { get; set; } public string Unidade { get; set; } = ""; }
+public class UsuarioCliente { public string Id { get; set; } = ""; public string ClienteId { get; set; } = ""; public string Email { get; set; } = ""; public string SenhaHash { get; set; } = ""; public string SenhaSalt { get; set; } = ""; public DateTime CriadoEm { get; set; } = DateTime.UtcNow; /* Tarefa 1 (28/09): "sub" da conta Google vinculada; vazio = sem Google. Conta criada so pelo Google tem SenhaHash vazio. */ public string GoogleSub { get; set; } = ""; /* Seguranca (30/10): confirmacao de e-mail — true enquanto o e-mail da conta nao foi confirmado pelo codigo (conta antiga e conta do Google nascem false); EmailConfirmadoEm = quando confirmou. */ public bool EmailPendente { get; set; } public DateTime? EmailConfirmadoEm { get; set; } }
+public class UsuarioAdministrador { public string Id { get; set; } = ""; public string Email { get; set; } = ""; public string SenhaHash { get; set; } = ""; public string SenhaSalt { get; set; } = ""; public bool Ativo { get; set; } = true; public DateTime CriadoEm { get; set; } = DateTime.UtcNow; public string Nome { get; set; } = ""; public string Telefone { get; set; } = ""; public string Perfil { get; set; } = "Admin"; public bool AcessoTotal { get; set; } public DateTime? UltimoAcesso { get; set; } public string Unidade { get; set; } = ""; /* Seguranca (30/10): verificacao em duas etapas (MfaService). Segredos protegidos pelo Data Protection; codigos de recuperacao so como hash. */ public string MfaSegredo { get; set; } = ""; public string MfaSegredoPendente { get; set; } = ""; public DateTime? MfaAtivadoEm { get; set; } public string MfaCodigosRecuperacao { get; set; } = ""; public long MfaUltimoPasso { get; set; } }
 // Unidade (item 5 do roadmap, 24/09): ganhou Capacidade e ServicosJson.
 //   Capacidade   -> quantos atendimentos cabem no MESMO horario (padrao 1, o
 //                   comportamento de antes). A agenda do cliente e do painel
@@ -263,6 +263,25 @@ public class RecuperacaoSenha
     public int Tentativas { get; set; }
 }
 
+
+// ---------------------------------------------------------------------------
+// CONFIRMACAO DE E-MAIL DO CLIENTE (Seguranca, 30/10)
+//
+// Mesmo desenho da RecuperacaoSenha: codigo de 6 digitos por e-mail, gravado so como
+// hash SHA-256 (Id + codigo), validade curta, tentativas contadas, uso unico. Email guarda
+// o endereco que o codigo confirma (trocar o e-mail de novo invalida o codigo antigo).
+// ---------------------------------------------------------------------------
+public class ConfirmacaoEmail
+{
+    public string Id { get; set; } = "";
+    public string UsuarioClienteId { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string CodigoHash { get; set; } = "";
+    public DateTime CriadoEm { get; set; } = DateTime.UtcNow;
+    public DateTime ExpiraEm { get; set; }
+    public DateTime? UsadoEm { get; set; }
+    public int Tentativas { get; set; }
+}
 
 /// <summary>
 /// 29/09: resgate do cartao fidelidade (FidelidadeService). Os selos nao sao gravados: saem da contagem de

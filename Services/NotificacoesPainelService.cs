@@ -65,6 +65,18 @@ public static class NotificacoesPainelService
             Somar("estoque", ModulosAdmin.Produtos, n, "1 produto com estoque baixo", "{0} produtos com estoque baixo", "Produtos.html");
         }
 
+        // Seguranca (30/10): so para o Administrador Geral — alertas de seguranca das ultimas 24 h (somem sozinhos
+        // depois) e o lembrete de ligar a verificacao em duas etapas na propria conta.
+        if (ctx.EhGeral)
+        {
+            var desde = DateTime.UtcNow.AddHours(-24);
+            var n = await db.EventosLog.AsNoTracking().CountAsync(e => e.Categoria == AlertasSeguranca.Categoria && e.DataHora >= desde);
+            Somar("alertas", ModulosAdmin.Usuarios, n, "1 alerta de segurança nas últimas 24 h", "{0} alertas de segurança nas últimas 24 h",
+                "eventos.html?categoria=" + AlertasSeguranca.Categoria);
+            if (!ctx.MfaAtivo)
+                Somar("mfa", ModulosAdmin.Usuarios, 1, "Ative a verificação em duas etapas da sua conta", "{0}", "seguranca-conta.html");
+        }
+
         return itens;
     }
 }

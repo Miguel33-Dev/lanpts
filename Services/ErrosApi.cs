@@ -12,6 +12,7 @@ public static class CodigoErro
     public const string DadosInvalidos = "ERR-4001"; // corpo da requisicao em formato errado (400)
     public const string Sessao         = "ERR-4010"; // sem sessao ou sessao expirada (401)
     public const string Permissao      = "ERR-4030"; // autenticado, mas sem permissao (403)
+    public const string MfaPendente    = "ERR-4031"; // logado, mas falta configurar a verificacao em duas etapas obrigatoria (403) — 30/10
     public const string NaoEncontrado  = "ERR-4040"; // rota da API inexistente (404)
     public const string Metodo         = "ERR-4050"; // rota existe, metodo HTTP nao (405)
     public const string GrandeDemais   = "ERR-4130"; // corpo da requisicao acima do limite (413) — Seguranca, Etapa 3
@@ -59,11 +60,19 @@ public static class ErrosApi
             case UnauthorizedAccessException:
                 return (401, new { ok = false, error = ex.Message, codigo = CodigoErro.Sessao, proibido = false, timestamp = agora });
 
+            // Seguranca (30/10): nao e tentativa de acesso indevido (a pessoa so ainda nao configurou as 2 etapas):
+            // sem evento no Log. O painel le "mfaPendente" e abre "Minha seguranca".
+            case MfaPendenteException:
+                return (403, new { ok = false, error = ex.Message, codigo = CodigoErro.MfaPendente, proibido = true, mfaPendente = true, timestamp = agora });
+
             case AcessoNegadoException:
                 log?.LogWarning("LanePets {Codigo}: acesso negado em {Metodo} {Caminho}: {Mensagem}",
                     CodigoErro.Permissao, metodo, caminho, ex.Message);
+                // Seguranca (30/10): o evento diz QUEM levou o 403, e 403 repetido do mesmo usuario vira alerta.
+                var quem = contexto.RequestServices.GetService<PermissaoService>()?.Atual?.Usuario;
                 contexto.RequestServices.GetService<EventosService>()?.Registrar(new("seguranca", "Acesso negado", "aviso", "admin",
-                    Detalhes: $"{metodo} {caminho} — {ex.Message}"), contexto);
+                    quem?.Id ?? "", quem?.Email ?? "", Detalhes: $"{metodo} {caminho} — {ex.Message}"), contexto);
+                contexto.RequestServices.GetService<AlertasSeguranca>()?.AcessoNegado(quem?.Email, contexto.Connection.RemoteIpAddress?.ToString(), $"{metodo} {caminho}");
                 return (403, new { ok = false, error = ex.Message, codigo = CodigoErro.Permissao, proibido = true, timestamp = agora });
 
             // Quem chamou desistiu (fechou a aba no meio da requisicao): nao e

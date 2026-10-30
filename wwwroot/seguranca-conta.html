@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Minha seguran&ccedil;a &middot; LanePets</title>
+<link rel="stylesheet" href="design-system.css?v=9">
+<script src="js/config.js"></script>
+<script src="js/admin-permissoes.js?v=10"></script>
+<!--
+  MINHA SEGURANCA (Seguranca, 30/10)
+  Verificacao em duas etapas da PROPRIA conta do painel: ativar (senha -> QR code -> primeiro codigo -> codigos de
+  recuperacao), gerar novos codigos, trocar de aparelho e desligar (quando o perfil nao e obrigado).
+  Qualquer administrador logado abre esta tela — inclusive quem e obrigado e ainda nao configurou (o resto do
+  painel fica fechado ate concluir). API: /api/admin/mfa (SegurancaContaController).
+-->
+<style>
+  .sc-aviso { display:flex; gap: var(--sp-3); align-items:flex-start; border-left: 4px solid var(--accent-500); margin-bottom: var(--sp-5); }
+  .sc-aviso svg { flex: 0 0 auto; color: var(--accent-500); margin-top: 2px; }
+  .sc-aviso p { margin: 4px 0 0; color: var(--ink-500); font-size: .9rem; }
+  .sc-grade { display:grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: var(--sp-5); align-items: start; }
+  .sc-grade > .card { min-width: 0; }
+  .sc-topo { display:flex; align-items:center; gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-4); }
+  .sc-escudo { width: 44px; height: 44px; border-radius: 14px; display:flex; align-items:center; justify-content:center; background: var(--surface-muted); color: var(--ink-500); flex: 0 0 auto; }
+  .sc-escudo.is-ativo { background: var(--success-100); color: var(--success-500); }
+  .sc-topo h2 { margin:0; font-size: 1.05rem; font-weight: 800; flex: 1; min-width: 12ch; }
+  .sc-dados { display:grid; grid-template-columns: auto minmax(0,1fr); gap: 8px var(--sp-4); margin: 0 0 var(--sp-5); font-size: .9rem; }
+  .sc-dados dt { color: var(--ink-500); font-weight: 600; }
+  .sc-dados dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+  .sc-acoes { display:flex; gap: var(--sp-3); flex-wrap: wrap; }
+  .sc-ajuda ol { margin: 0; padding-left: 20px; display:flex; flex-direction:column; gap: 10px; font-size: .9rem; color: var(--ink-700); }
+  .sc-ajuda li b { color: var(--ink-900); }
+  .sc-passos { display:flex; gap: var(--sp-2); margin: 0 0 var(--sp-5); padding:0; list-style:none; flex-wrap: wrap; }
+  .sc-passos li { display:flex; align-items:center; gap: 8px; font-size: .8rem; font-weight: 700; color: var(--ink-500); padding: 6px 12px 6px 6px; border-radius: var(--r-full); background: var(--surface-muted); }
+  .sc-passos li span { width: 22px; height: 22px; border-radius: 50%; display:inline-flex; align-items:center; justify-content:center; background: #fff; font-size: .74rem; }
+  .sc-passos li.is-atual { background: var(--accent-500); color: #fff; }
+  .sc-passos li.is-atual span { color: var(--accent-500); }
+  .sc-passos li.is-feito span { background: var(--success-500); color: #fff; }
+  .sc-qr { display:grid; grid-template-columns: auto minmax(0,1fr); gap: var(--sp-5); align-items: center; margin-bottom: var(--sp-5); }
+  .sc-qr__img { width: 196px; height: 196px; border-radius: 14px; border: 1px solid var(--border); background:#fff; display:flex; align-items:center; justify-content:center; padding: 8px; }
+  .sc-qr__img img, .sc-qr__img svg { width: 100%; height: 100%; image-rendering: pixelated; }
+  .sc-segredo { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .95rem; font-weight: 700; letter-spacing: .04em; background: var(--surface-muted); padding: 10px 12px; border-radius: 10px; overflow-wrap: anywhere; margin: 6px 0 var(--sp-2); }
+  .sc-codigo-input { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.25rem; letter-spacing: .3em; max-width: 220px; }
+  .sc-codigos { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin: var(--sp-3) 0 var(--sp-4); padding: 0; list-style: none; counter-reset: cod; }
+  .sc-codigos li { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; font-size: 1rem; letter-spacing: .06em; padding: 10px 12px; border-radius: 10px; border: 1px dashed var(--border-strong); background: var(--surface-muted); text-align: center; }
+  .sc-guardei { display:flex; gap: 10px; align-items:flex-start; font-size: .88rem; margin: var(--sp-4) 0; }
+  .sc-guardei input { width: 18px; height: 18px; margin-top: 1px; flex: 0 0 auto; }
+  .sc-erro { color: var(--danger-500); font-weight: 600; font-size: .85rem; margin: 0 0 var(--sp-3); }
+  [hidden] { display: none !important; }
+  @media (max-width: 860px) {
+    .sc-grade { grid-template-columns: minmax(0,1fr); }
+    .sc-qr { grid-template-columns: minmax(0,1fr); justify-items: center; text-align: left; }
+  }
+  @media (max-width: 420px) { .sc-codigos { grid-template-columns: minmax(0,1fr); } .sc-acoes .btn { flex: 1 1 100%; } }
+</style>
+<script src="js/marca-unidades.js?v=1" defer></script>
+</head>
+<body><div class="app-shell"><aside class="sidebar" id="menu-lateral"><div class="sidebar-brand"><a class="brand-home" href="cliente.html" title="Abrir o site LanePets"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="var(--accent-500)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="8" r="2"/><circle cx="12" cy="5.5" r="2"/><circle cx="17" cy="8" r="2"/><path d="M12 13c-3.3 0-6 2.1-6 4.7 0 1.6 1.5 2.3 3 1.8.9-.3 1.9-.5 3-.5s2.1.2 3 .5c1.5.5 3-.2 3-1.8 0-2.6-2.7-4.7-6-4.7Z"/></svg><span class="brand-text"><span class="brand-name">LanePets</span><span class="brand-sub" data-unidades="curto">Franco + Caieiras</span></span><svg class="brand-home-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg></a><button class="sidebar-close hide-desktop" type="button" aria-label="Fechar menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><nav class="sidebar-nav" aria-label="Menu do painel"><p class="nav-group">Operação</p><a class="nav-item" href="dashboard_financeiro.html"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z"/></svg><span>Dashboard</span></a><a class="nav-item" href="agendamentos.html"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M16 2.5v4M8 2.5v4M3 10h18"/></svg><span>Agendamentos</span></a><a class="nav-item" href="pedidos.html"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2.5 3h2.2l2.3 11.2a1.6 1.6 0 0 0 1.6 1.3h8.7a1.6 1.6 0 0 0 1.6-1.25L21 7H6"/></svg><span>Pedidos</span></a><a class="nav-item" href="clientes.html"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 20v-1.8a3.6 3.6 0 0 0-3.6-3.6H6.6A3.6 3.6 0 0 0 3 18.2V20"/><circle cx="9.5" cy="7.5" r="3.4"/><path d="M21 20v-1.8a3.6 3.6 0 0 0-2.7-3.48"/><path d="M15.5 4.2a3.4 3.4 0 0 1 0 6.6"/></svg><span>Clientes</span></a><a class="nav-item" href="clientes_pacote.html"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.3 7.5 12 12l8.7-4.5"/><path d="M12 12v9.2"/><path d="M20.4 7.2v9.6a1.4 1.4 0 0 1-.76 1.24l-7 3.6a1.4 1.4 0 0 1-1.28 0l-7-3.6A1.4 1.4 0 0 1 3.6 16.8V7.2a1.4 1.4 0 0 1 .76-1.24l7-3.6a1.4 1.4 0 0 1 1.28 0l7 3.6A1.4 1.4 0 0 1 20.4 7.2Z"/></svg><span>Pacotes</span></a><a class="nav-item" href="index.html"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6.2" cy="9" r="1.9"/><circle cx="11" cy="6.4" r="1.9"/><circle cx="15.8" cy="9" r="1.9"/><path d="M11 13.4c-3.1 0-5.6 2-5.6 4.4 0 1.5 1.4 2.2 2.8 1.7.85-.3 1.8-.45 2.8-.45s1.95.15 2.8.45c1.4.5 2.8-.2 2.8-1.7 0-2.4-2.5-4.4-5.6-4.4Z"/><path d="M19 4.5v5M21.5 7h-5"/></svg><span>Cadastro</span></a><p class="nav-group">Catálogo</p><a class="nav-item" href="Produtos.html"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5-9-5Z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg><span>Produtos</span></a><p class="nav-group">Financeiro</p><a class="nav-item" href="entradas_e_saidas.html"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5v19"/><path d="M16.8 6H9.6a3.4 3.4 0 0 0 0 6.8h4.8a3.4 3.4 0 0 1 0 6.8H6.8"/></svg><span>Entradas e Saídas</span></a><a class="nav-item" href="relatorio.html"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 3.5v17h17"/><path d="M18 16.5V9M13 16.5V5.5M8 16.5v-4"/></svg><span>Relatório</span></a><p class="nav-group">Site público</p><a class="nav-item" href="gestao-publica.html"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.3 9.5h17.4M3.3 14.5h17.4"/><path d="M12 3a15 15 0 0 1 0 18a15 15 0 0 1 0-18Z"/></svg><span>Área pública</span></a></nav><div class="sidebar-foot">LanePets &copy; 2026 &middot; Painel de gestão</div></aside><div class="main-area">
+<header class="topbar">
+  <div class="topbar-left"><button class="menu-toggle hide-desktop" aria-label="Abrir menu">&#9776;</button><div><div class="topbar-title">Minha seguran&ccedil;a</div><div class="topbar-breadcrumb hide-mobile">Conta / Verifica&ccedil;&atilde;o em duas etapas</div></div></div>
+  <div class="topbar-right"><a class="topbar-ghost hide-mobile" href="cliente.html">Ver site</a><div class="topbar-user"><div class="avatar" aria-hidden="true">LP</div><div class="topbar-user-info hide-mobile"><strong>Administrador</strong><span>LanePets</span></div></div><button class="btn btn-outline btn-sm" type="button" id="btnSair">Sair</button></div>
+</header>
+<main class="page-content">
+  <div class="page-header">
+    <div>
+      <h1>Minha seguran&ccedil;a</h1>
+      <p>Verifica&ccedil;&atilde;o em duas etapas: al&eacute;m da senha, o login pede o c&oacute;digo de 6 d&iacute;gitos do aplicativo do seu celular. Quem descobrir a sua senha n&atilde;o entra sem ele.</p>
+    </div>
+  </div>
+
+  <section class="card sc-aviso" id="avisoObrigatorio" hidden>
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/></svg>
+    <div><strong>Configure para liberar o painel.</strong><p id="avisoTexto">A verifica&ccedil;&atilde;o em duas etapas &eacute; obrigat&oacute;ria para o seu perfil. O restante do painel abre assim que voc&ecirc; concluir.</p></div>
+  </section>
+
+  <p class="sc-erro" id="erroGeral" role="alert" hidden></p>
+
+  <div class="sc-grade">
+    <section class="card" id="cartaoSituacao" aria-live="polite">
+      <div class="sc-topo">
+        <div class="sc-escudo" id="escudo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <h2>Verifica&ccedil;&atilde;o em duas etapas</h2>
+        <span class="badge badge-neutral" id="selo">Carregando&hellip;</span>
+      </div>
+      <dl class="sc-dados">
+        <dt>Conta</dt><dd id="dConta">&mdash;</dd>
+        <dt>Situa&ccedil;&atilde;o</dt><dd id="dSituacao">&mdash;</dd>
+        <dt>C&oacute;digos de recupera&ccedil;&atilde;o</dt><dd id="dCodigos">&mdash;</dd>
+      </dl>
+      <div class="sc-acoes">
+        <button class="btn btn-primary" type="button" id="btnAtivar" hidden>Ativar verifica&ccedil;&atilde;o em duas etapas</button>
+        <button class="btn btn-outline" type="button" id="btnCodigos" hidden>Gerar novos c&oacute;digos</button>
+        <button class="btn btn-outline" type="button" id="btnTrocar" hidden>Trocar de aparelho</button>
+        <button class="btn btn-danger" type="button" id="btnDesativar" hidden>Desativar</button>
+      </div>
+    </section>
+
+    <section class="card sc-ajuda">
+      <h2 class="section-title">Como funciona</h2>
+      <ol>
+        <li><b>Instale um aplicativo autenticador</b> no celular: Google Authenticator, Microsoft Authenticator, Authy ou 1Password.</li>
+        <li><b>Leia o QR code</b> que aparece aqui (ou digite a chave). O aplicativo passa a mostrar um c&oacute;digo que muda a cada 30 segundos.</li>
+        <li><b>No login</b>, depois da senha, digite o c&oacute;digo que o aplicativo mostra naquele momento.</li>
+        <li><b>Guarde os 10 c&oacute;digos de recupera&ccedil;&atilde;o</b>. Cada um entra uma vez, se o celular for perdido. Perdeu tudo? O Administrador Geral redefine a sua verifica&ccedil;&atilde;o.</li>
+      </ol>
+    </section>
+  </div>
+
+  <!-- Ativar / trocar de aparelho: tres passos -->
+  <section class="card" id="fluxo" hidden style="margin-top:var(--sp-5)">
+    <ol class="sc-passos" aria-label="Etapas">
+      <li data-passo="1"><span>1</span>Confirmar senha</li>
+      <li data-passo="2"><span>2</span>Ler o QR code</li>
+      <li data-passo="3"><span>3</span>Guardar os c&oacute;digos</li>
+    </ol>
+
+    <form id="passo1" novalidate>
+      <h2 class="section-title" id="tituloPasso1">Confirme a sua senha</h2>
+      <p class="sc-erro" id="erro1" role="alert" hidden></p>
+      <div class="field" style="max-width:360px">
+        <label for="senha1">Senha do painel</label>
+        <input class="input" id="senha1" type="password" autocomplete="current-password" required>
+      </div>
+      <div class="field" id="campoCodigoAtual" style="max-width:360px" hidden>
+        <label for="codigoAtual">C&oacute;digo do aplicativo atual</label>
+        <input class="input sc-codigo-input" id="codigoAtual" inputmode="text" autocomplete="one-time-code" maxlength="9" placeholder="000000">
+        <span class="hint">Ou um c&oacute;digo de recupera&ccedil;&atilde;o (XXXX-XXXX).</span>
+      </div>
+      <div class="sc-acoes"><button class="btn btn-primary" type="submit" id="btnPasso1">Continuar</button><button class="btn btn-outline" type="button" data-cancelar>Cancelar</button></div>
+    </form>
+
+    <form id="passo2" novalidate hidden>
+      <h2 class="section-title">Leia o QR code com o aplicativo</h2>
+      <div class="sc-qr">
+        <div class="sc-qr__img" id="qr" role="img" aria-label="QR code para o aplicativo autenticador"></div>
+        <div>
+          <p class="small-note" style="margin:0">N&atilde;o consegue ler? No aplicativo, escolha <b>digitar uma chave</b> e use:</p>
+          <div class="sc-segredo" id="segredo">&mdash;</div>
+          <button class="btn btn-outline btn-sm" type="button" id="btnCopiarSegredo">Copiar chave</button>
+          <p class="small-note" style="margin:var(--sp-3) 0 0">Conta: <b id="qrConta">&mdash;</b> &middot; tipo: baseado em tempo.</p>
+        </div>
+      </div>
+      <p class="sc-erro" id="erro2" role="alert" hidden></p>
+      <div class="field" style="max-width:360px">
+        <label for="codigoNovo">C&oacute;digo que o aplicativo mostra agora</label>
+        <input class="input sc-codigo-input" id="codigoNovo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" required>
+      </div>
+      <div class="sc-acoes"><button class="btn btn-primary" type="submit" id="btnPasso2">Ativar</button><button class="btn btn-outline" type="button" data-cancelar>Cancelar</button></div>
+    </form>
+
+    <div id="passo3" hidden>
+      <h2 class="section-title">Guarde os c&oacute;digos de recupera&ccedil;&atilde;o</h2>
+      <p class="small-note" style="margin:0">Eles s&oacute; aparecem agora. Cada c&oacute;digo entra no painel <b>uma vez</b>, no lugar do c&oacute;digo do aplicativo &mdash; use se perder o celular. Guarde fora do computador (impresso ou num gerenciador de senhas).</p>
+      <ul class="sc-codigos" id="listaCodigos"></ul>
+      <div class="sc-acoes"><button class="btn btn-outline btn-sm" type="button" id="btnCopiarCodigos">Copiar</button><button class="btn btn-outline btn-sm" type="button" id="btnBaixarCodigos">Baixar .txt</button></div>
+      <label class="sc-guardei"><input type="checkbox" id="guardei"> Guardei os c&oacute;digos em um lugar seguro.</label>
+      <div class="sc-acoes"><button class="btn btn-primary" type="button" id="btnConcluir" disabled>Concluir</button></div>
+    </div>
+  </section>
+
+  <!-- Gerar novos codigos / desativar: senha + codigo -->
+  <section class="card" id="confirma" hidden style="margin-top:var(--sp-5)">
+    <form id="formConfirma" novalidate>
+      <h2 class="section-title" id="tituloConfirma">Confirme que &eacute; voc&ecirc;</h2>
+      <p class="small-note" id="textoConfirma" style="margin-top:0"></p>
+      <p class="sc-erro" id="erroConfirma" role="alert" hidden></p>
+      <div class="field-row" style="max-width:620px">
+        <div class="field"><label for="senhaConfirma">Senha do painel</label><input class="input" id="senhaConfirma" type="password" autocomplete="current-password"></div>
+        <div class="field"><label for="codigoConfirma">C&oacute;digo do aplicativo</label><input class="input sc-codigo-input" id="codigoConfirma" inputmode="text" autocomplete="one-time-code" maxlength="9" placeholder="000000"><span class="hint">Ou um c&oacute;digo de recupera&ccedil;&atilde;o.</span></div>
+      </div>
+      <div class="sc-acoes"><button class="btn btn-primary" type="submit" id="btnConfirma">Confirmar</button><button class="btn btn-outline" type="button" data-cancelar>Cancelar</button></div>
+    </form>
+  </section>
+</main></div></div>
+
+<script src="lib/qrcode-generator-1.4.4.js"></script>
+<script src="ui-kit.js?v=7"></script>
+<script src="js/seguranca-conta.js?v=1"></script>
+</body>
+</html>

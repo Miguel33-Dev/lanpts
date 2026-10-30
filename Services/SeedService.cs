@@ -177,6 +177,18 @@ public class SeedService(LanePetsDbContext db, IWebHostEnvironment env, ILogger<
         // Tarefa 1 (28/09): login com Google — "sub" da conta Google vinculada (vazio = sem Google).
         await GarantirColunaAsync("UsuariosClientes", "GoogleSub", "TEXT NOT NULL DEFAULT ''");
         await db.Database.ExecuteSqlRawAsync("CREATE INDEX IF NOT EXISTS IX_UsuariosClientes_GoogleSub ON UsuariosClientes (GoogleSub)");
+        // Seguranca (30/10): verificacao em duas etapas do painel (MfaService). Tudo nasce vazio = desligada.
+        await GarantirColunaAsync("UsuariosAdministradores", "MfaSegredo", "TEXT NOT NULL DEFAULT ''");
+        await GarantirColunaAsync("UsuariosAdministradores", "MfaSegredoPendente", "TEXT NOT NULL DEFAULT ''");
+        await GarantirColunaAsync("UsuariosAdministradores", "MfaAtivadoEm", "TEXT NULL");
+        await GarantirColunaAsync("UsuariosAdministradores", "MfaCodigosRecuperacao", "TEXT NOT NULL DEFAULT ''");
+        await GarantirColunaAsync("UsuariosAdministradores", "MfaUltimoPasso", "INTEGER NOT NULL DEFAULT 0");
+        // Seguranca (30/10): confirmacao de e-mail do cliente. Conta que ja existia nasce com EmailPendente = 0
+        // (nada muda para ela); so conta nova, com a confirmacao ligada, comeca pendente.
+        await GarantirColunaAsync("UsuariosClientes", "EmailPendente", "INTEGER NOT NULL DEFAULT 0");
+        await GarantirColunaAsync("UsuariosClientes", "EmailConfirmadoEm", "TEXT NULL");
+        await db.Database.ExecuteSqlRawAsync("CREATE TABLE IF NOT EXISTS ConfirmacoesEmail (Id TEXT NOT NULL PRIMARY KEY, UsuarioClienteId TEXT NOT NULL DEFAULT '', Email TEXT NOT NULL DEFAULT '', CodigoHash TEXT NOT NULL DEFAULT '', CriadoEm TEXT NOT NULL DEFAULT '', ExpiraEm TEXT NOT NULL DEFAULT '', UsadoEm TEXT NULL, Tentativas INTEGER NOT NULL DEFAULT 0)");
+        await db.Database.ExecuteSqlRawAsync("CREATE INDEX IF NOT EXISTS IX_ConfirmacoesEmail_Usuario ON ConfirmacoesEmail (UsuarioClienteId, CriadoEm)");
     }
 
     /// <summary>Acrescenta uma coluna se ela ainda nao existir (SQLite nao tem IF NOT EXISTS para colunas).</summary>

@@ -9,7 +9,9 @@ namespace LanePets.Services;
 // logado, mas nao QUAL — e sem saber qual, nao ha como aplicar permissao.
 // AdminToken continua com o significado antigo (sessao financeira aponta para
 // a sessao admin que a autorizou; sessao de cliente guarda o ClienteId).
-public record Session(string Profile, DateTime CreatedAt, DateTime ExpiresAt, string? AdminToken = null, string UsuarioId = "");
+// MfaPendente (Seguranca, 30/10): sessao de quem e obrigado a ter verificacao em duas etapas e ainda nao configurou —
+// so serve para abrir "Minha seguranca" e configurar (PermissaoService recusa o resto com 403 ERR-4031).
+public record Session(string Profile, DateTime CreatedAt, DateTime ExpiresAt, string? AdminToken = null, string UsuarioId = "", bool MfaPendente = false);
 
 public class SessionService(IConfiguration config)
 {
@@ -23,10 +25,23 @@ public class SessionService(IConfiguration config)
     public bool ValidateAdmin(string password) => Hash(password) == Hash(config["LanePets:AdminPassword"] ?? "");
     public bool ValidateFinance(string password) => Hash(password) == Hash(config["LanePets:FinancePassword"] ?? "");
 
-    public string CreateAdmin(string usuarioId)
+    public string CreateAdmin(string usuarioId, bool mfaPendente = false)
     {
         var token = Guid.NewGuid().ToString(); var now = DateTime.UtcNow;
-        _sessions[token] = new Session("admin", now, now.AddMinutes(SessionMinutes), null, usuarioId); return token;
+        _sessions[token] = new Session("admin", now, now.AddMinutes(SessionMinutes), null, usuarioId, mfaPendente); return token;
+    }
+
+    /// <summary>Seguranca (30/10): a verificacao em duas etapas foi configurada nesta sessao — ela passa a valer inteira.</summary>
+    public void ConcluirMfa(string token)
+    {
+        if (_sessions.TryGetValue(token, out var s) && s.MfaPendente) _sessions[token] = s with { MfaPendente = false };
+    }
+
+    /// <summary>Seguranca (30/10): quantas sessoes do painel este administrador tem abertas agora (tela de usuarios).</summary>
+    public int ContarSessoesDoUsuario(string usuarioId)
+    {
+        var agora = DateTime.UtcNow;
+        return _sessions.Count(x => x.Value.UsuarioId == usuarioId && x.Value.ExpiresAt > agora);
     }
 
     /// <summary>
@@ -34,14 +49,16 @@ public class SessionService(IConfiguration config)
     /// Administrador Geral desativa a conta ou redefine a senha: o usuario
     /// perde o painel na hora, sem esperar a sessao expirar.
     /// </summary>
-    public void EncerrarSessoesDoUsuario(string usuarioId)
+    public int EncerrarSessoesDoUsuario(string usuarioId, string exceto = "")
     {
-        foreach (var par in _sessions.Where(x => x.Value.UsuarioId == usuarioId).ToList())
+        var encerradas = 0;
+        foreach (var par in _sessions.Where(x => x.Value.UsuarioId == usuarioId && x.Key != exceto).ToList())
         {
-            _sessions.TryRemove(par.Key, out _);
+            if (_sessions.TryRemove(par.Key, out _)) encerradas++;
             foreach (var fin in _financial.Where(f => f.Value.AdminToken == par.Key).ToList())
                 _financial.TryRemove(fin.Key, out _);
         }
+        return encerradas;
     }
     public Session RequireAdmin(string token)
     {
@@ -71,10 +88,12 @@ public class SessionService(IConfiguration config)
     /// proprio cliente troca a senha: quem estava logado com a senha antiga em
     /// outro aparelho sai, e o navegador que fez a troca continua logado.
     /// </summary>
-    public void EncerrarSessoesDoCliente(string clienteId, string exceto = "")
+    public int EncerrarSessoesDoCliente(string clienteId, string exceto = "")
     {
+        var encerradas = 0;
         foreach (var par in _clients.Where(x => x.Value.AdminToken == clienteId && x.Key != exceto).ToList())
-            _clients.TryRemove(par.Key, out _);
+            if (_clients.TryRemove(par.Key, out _)) encerradas++;
+        return encerradas;
     }
 
     // -----------------------------------------------------------------------

@@ -46,9 +46,25 @@ public class AdminAreaGuardMiddleware(RequestDelegate next)
         ["/eventos.html"]              = [ModulosAdmin.Usuarios]
     };
 
+    public const string PaginaSeguranca = "/seguranca-conta.html";
+
     public async Task InvokeAsync(HttpContext context, PermissaoService permissoes)
     {
         var caminho = context.Request.Path.Value ?? string.Empty;
+
+        // Seguranca (30/10): "Minha seguranca" (verificacao em duas etapas) abre para qualquer administrador logado,
+        // inclusive na sessao pendente — e o unico lugar onde ela pode ser configurada.
+        if (string.Equals(caminho, PaginaSeguranca, StringComparison.OrdinalIgnoreCase))
+        {
+            try { await permissoes.ResolverAsync(context.Request.Cookies["lanePetsAdmin"] ?? "", aceitarMfaPendente: true); }
+            catch (UnauthorizedAccessException)
+            {
+                context.Response.Redirect("/admin-login.html?retorno=" + Uri.EscapeDataString(caminho));
+                return;
+            }
+            await next(context);
+            return;
+        }
 
         if (!PaginasProtegidas.TryGetValue(caminho, out var modulosAceitos))
         {
@@ -67,6 +83,11 @@ public class AdminAreaGuardMiddleware(RequestDelegate next)
         {
             // Sem sessao, sessao expirada ou conta desativada: volta ao login.
             context.Response.Redirect("/admin-login.html?retorno=" + Uri.EscapeDataString(caminho));
+            return;
+        }
+        catch (MfaPendenteException)
+        {
+            context.Response.Redirect(PaginaSeguranca + "?obrigatorio=1");
             return;
         }
 

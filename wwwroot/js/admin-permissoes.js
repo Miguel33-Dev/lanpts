@@ -126,6 +126,10 @@
     }
   }
 
+  /* Seguranca (30/10): "Minha segurança" (verificacao em duas etapas da propria conta) para TODO administrador. */
+  const ITEM_SEGURANCA = { href: 'seguranca-conta.html', rotulo: 'Minha segurança',
+    icone: '<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="m9 12 2 2 4-4"/>' };
+
   function inserirItemUsuarios(nav) {
     /* Item 5 do roadmap: "Unidades" aparece para quem tem o modulo unidades
        (nao so para o Geral). Usuarios e Log de eventos continuam exclusivos
@@ -135,7 +139,7 @@
       itens.push({ href: 'unidades.html', rotulo: 'Unidades',
         icone: '<path d="M3 21h18"/><path d="M5 21V8l7-5 7 5v13"/><path d="M9 21v-6h6v6"/><path d="M9 10h.01M15 10h.01"/>' });
     }
-    if (!souAdminGeral()) { adicionarItens(nav, itens); return; }
+    if (!souAdminGeral()) { itens.push(ITEM_SEGURANCA); adicionarItens(nav, itens); return; }
 
     /* Item 15 do roadmap: "Log de eventos" entra no mesmo grupo, tambem so
        para o Administrador Geral (o backend recusa a rota com 403 para os
@@ -147,7 +151,8 @@
         icone: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>' },
       /* Item 19: integridade do banco (so Geral). */
       { href: 'integridade.html', rotulo: 'Integridade do banco',
-        icone: '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v6c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-6"/><path d="M4.5 11.5v6c0 1.5 3.4 2.8 7.5 2.8"/><path d="m15 18 2 2 4-4"/>' }
+        icone: '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v6c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-6"/><path d="M4.5 11.5v6c0 1.5 3.4 2.8 7.5 2.8"/><path d="m15 18 2 2 4-4"/>' },
+      ITEM_SEGURANCA
     );
     adicionarItens(nav, itens);
   }
@@ -174,6 +179,14 @@
       }
       nav.appendChild(item);
     });
+  }
+
+  /* Sessao pendente (30/10): o menu mostra so "Minha segurança" — o resto nao abriria mesmo. */
+  function ajustarMenuPendente() {
+    const nav = document.querySelector('.sidebar-nav');
+    if (!nav) return;
+    nav.querySelectorAll('a.nav-item, p.nav-group').forEach(el => el.remove());
+    adicionarItens(nav, [ITEM_SEGURANCA]);
   }
 
   /* ------------------------------------------------------------------
@@ -264,6 +277,17 @@
     }
   }
 
+  /* Seguranca (30/10): entrou com um codigo de recuperacao -> lembra quantos restam (uma vez, na primeira tela). */
+  function avisarCodigosDeRecuperacao() {
+    let restantes = null;
+    try { restantes = sessionStorage.getItem('lanePetsAvisoCodigos'); sessionStorage.removeItem('lanePetsAvisoCodigos'); } catch (_) {}
+    if (restantes === null || typeof window.toast !== 'function') return;
+    const n = Number(restantes);
+    window.toast(n <= 3
+      ? `Você entrou com um código de recuperação. Restam ${n}: gere novos em "Minha segurança".`
+      : `Você entrou com um código de recuperação. Restam ${n}.`, n <= 3 ? 'error' : 'info', 7000);
+  }
+
   async function carregar() {
     const t = token();
     if (!t) { location.replace('admin-login.html?retorno=' + encodeURIComponent(location.pathname)); return; }
@@ -289,12 +313,21 @@
     window.LanePermissoes.estado = estado;
     window.LanePermissoes.usuario = estado.usuario;
 
+    /* Seguranca (30/10): perfil obrigado a ter verificacao em duas etapas e ainda sem — so "Minha segurança" abre
+       (a API recusa o resto com 403 ERR-4031 de qualquer jeito). */
+    if (estado.mfaPendente && arquivoDe(location.pathname) !== 'seguranca-conta.html') {
+      location.replace('seguranca-conta.html?obrigatorio=1');
+      return;
+    }
+    if (estado.mfaPendente) { ajustarMenuPendente(); identificarUsuario(); return; }
+
     if (bloquearPagina()) return;
 
     ajustarMenu();
     ajustarElementos();
     identificarUsuario();
     montarSino();
+    avisarCodigosDeRecuperacao();
     espera.splice(0).forEach(fn => { try { fn(window.LanePermissoes); } catch (e) { console.error(e); } });
   }
 

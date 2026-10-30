@@ -48,4 +48,5 @@ public class LanePetsDbContext(DbContextOptions<LanePetsDbContext> options) : Db
     // 28/09: recuperacao de senha do cliente (codigo guardado so como hash).
     public DbSet<RecuperacaoSenha> RecuperacoesSenha => Set<RecuperacaoSenha>();
     public DbSet<ResgateFidelidade> ResgatesFidelidade => Set<ResgateFidelidade>();   // 29/09
+    public DbSet<ConfirmacaoEmail> ConfirmacoesEmail => Set<ConfirmacaoEmail>();   // Seguranca (30/10): confirmacao de e-mail do cliente
 }
